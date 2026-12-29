@@ -1,0 +1,35 @@
+import json, pathlib, time, urllib.parse, urllib.request
+from playwright.sync_api import sync_playwright
+artifacts = pathlib.Path('artifacts'); artifacts.mkdir(exist_ok=True)
+base = 'http://127.0.0.1:3000'
+for _ in range(40):
+    try:
+        with urllib.request.urlopen(base+'/api/health', timeout=3) as r:
+            if json.load(r)['database'] == 'ok': break
+    except (OSError, KeyError): pass
+    time.sleep(2)
+else: raise RuntimeError('Grafana not ready')
+for _ in range(4):
+    for _ in range(3):
+        urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4).close()
+    time.sleep(6)
+query = urllib.parse.urlencode({'query': 'sum(rate(lab_http_requests_total[1m]))'})
+with urllib.request.urlopen('http://127.0.0.1:9090/api/v1/query?'+query, timeout=5) as r:
+    rows = json.load(r)['data']['result']; assert rows and float(rows[0]['value'][1]) > 0
+with sync_playwright() as p:
+    browser = p.chromium.launch(headless=True)
+    page = browser.new_page(viewport={'width': 1440, 'height': 950}, device_scale_factor=1)
+    page.goto(base+'/login', wait_until='domcontentloaded')
+    page.locator('input[name=user]').fill('admin')
+    page.locator('input[name=password]').fill('local_demo_only')
+    page.get_by_role('button', name='Log in').click()
+    page.wait_for_url(lambda u: '/login' not in u, timeout=30000)
+    page.goto(base+'/d/lab-api/local-api-health?orgId=1&from=now-5m&to=now&refresh=5s', wait_until='domcontentloaded')
+    page.get_by_text('API scrape availability',exact=True).first.wait_for(timeout=30000)
+    page.get_by_text('Responses per second by status',exact=True).first.wait_for(timeout=30000)
+    page.locator('canvas').first.wait_for(state='visible',timeout=30000)
+    page.wait_for_timeout(3000)
+    assert page.get_by_text('No data',exact=True).count() == 0
+    page.screenshot(path=str(artifacts/'grafana.png'),full_page=True)
+    browser.close()
+print('Grafana rendered and actual screenshot captured')
