@@ -17,15 +17,18 @@ query = urllib.parse.urlencode({'query': 'sum(rate(lab_http_requests_total[1m]))
 with urllib.request.urlopen('http://127.0.0.1:9090/api/v1/query?'+query, timeout=5) as r:
     rows = json.load(r)['data']['result']; assert rows and float(rows[0]['value'][1]) > 0
 with sync_playwright() as p:
-    browser = p.chromium.launch(headless=True)
-    page = browser.new_page(viewport={'width': 1440, 'height': 950}, device_scale_factor=1)
+    browser = p.chromium.launch(headless=True, args=['--lang=en-US'])
+    page = browser.new_page(viewport={'width': 1440, 'height': 950}, device_scale_factor=1, locale='en-US', timezone_id='UTC')
     page.on('pageerror', lambda error: print('Grafana page error:', error))
     try:
         response = page.request.post(base+'/login', data={'user': 'admin', 'password': 'local_demo_only'}, headers={'Content-Type': 'application/json'})
         assert response.ok, f'Grafana login failed: {response.status}'
+        response = page.request.put(base+'/api/user/preferences', data={'language': 'en-US', 'timezone': 'utc', 'theme': 'dark'})
+        print('Grafana preferences:', response.status)
         response = page.request.get(base+'/api/dashboards/uid/lab-api')
         assert response.ok, f'Dashboard API failed: {response.status}'
         page.goto(base+'/d/lab-api/local-api-health?orgId=1&from=now-5m&to=now&refresh=5s', wait_until='domcontentloaded')
+        print('Chromium locale:', page.evaluate('navigator.language'), page.evaluate('Intl.DateTimeFormat().resolvedOptions().locale'))
         page.get_by_text('API scrape availability',exact=True).first.wait_for(timeout=45000)
         page.get_by_text('Responses per second by status',exact=True).first.wait_for(timeout=45000)
         page.locator('canvas').first.wait_for(state='visible',timeout=30000)
