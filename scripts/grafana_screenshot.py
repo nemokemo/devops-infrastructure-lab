@@ -19,17 +19,24 @@ with urllib.request.urlopen('http://127.0.0.1:9090/api/v1/query?'+query, timeout
 with sync_playwright() as p:
     browser = p.chromium.launch(headless=True)
     page = browser.new_page(viewport={'width': 1440, 'height': 950}, device_scale_factor=1)
-    page.goto(base+'/login', wait_until='domcontentloaded')
-    page.locator('input[name=user]').fill('admin')
-    page.locator('input[name=password]').fill('local_demo_only')
-    page.get_by_role('button', name='Log in').click()
-    page.wait_for_url(lambda u: '/login' not in u, timeout=30000)
-    page.goto(base+'/d/lab-api/local-api-health?orgId=1&from=now-5m&to=now&refresh=5s', wait_until='domcontentloaded')
-    page.get_by_text('API scrape availability',exact=True).first.wait_for(timeout=30000)
-    page.get_by_text('Responses per second by status',exact=True).first.wait_for(timeout=30000)
-    page.locator('canvas').first.wait_for(state='visible',timeout=30000)
-    page.wait_for_timeout(3000)
-    assert page.get_by_text('No data',exact=True).count() == 0
-    page.screenshot(path=str(artifacts/'grafana.png'),full_page=True)
-    browser.close()
+    page.on('pageerror', lambda error: print('Grafana page error:', error))
+    try:
+        response = page.request.post(base+'/login', data={'user': 'admin', 'password': 'local_demo_only'}, headers={'Content-Type': 'application/json'})
+        assert response.ok, f'Grafana login failed: {response.status}'
+        response = page.request.get(base+'/api/dashboards/uid/lab-api')
+        assert response.ok, f'Dashboard API failed: {response.status}'
+        page.goto(base+'/d/lab-api/local-api-health?orgId=1&from=now-5m&to=now&refresh=5s', wait_until='domcontentloaded')
+        page.get_by_text('API scrape availability',exact=True).first.wait_for(timeout=45000)
+        page.get_by_text('Responses per second by status',exact=True).first.wait_for(timeout=45000)
+        page.locator('canvas').first.wait_for(state='visible',timeout=30000)
+        page.wait_for_timeout(3000)
+        assert page.get_by_text('No data',exact=True).count() == 0
+        page.screenshot(path=str(artifacts/'grafana.png'),full_page=True)
+    except Exception:
+        print('Dashboard URL:', page.url)
+        print('Dashboard body:', page.locator('body').inner_text(timeout=5000)[:1500])
+        page.screenshot(path=str(artifacts/'grafana-debug.png'),full_page=True)
+        raise
+    finally:
+        browser.close()
 print('Grafana rendered and actual screenshot captured')
